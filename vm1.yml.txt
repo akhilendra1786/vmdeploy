@@ -1,0 +1,101 @@
+trigger:
+- main
+# 🔽 Runtime inputs (Run button par dikhenge)
+parameters:
+- name: region
+  displayName: "Select Azure Region"
+  type: string
+  default: westeurope
+  values:
+    - westeurope
+    - eastus
+    - eastasia
+    - southeastasia
+    - northeurope
+    - westus2
+- name: vmName
+  displayName: "Enter VM Name"
+  type: string
+  default: ado-linux-vm
+- name: resourceGroupName
+  displayName: "Enter Resource Group Name"
+  type: string
+  default: rg-ado-vm-westeurope
+# 🔧 Variables (parameters se value le rahe hain)
+variables:
+  location: ${{ parameters.region }}
+  resourceGroup: ${{ parameters.resourceGroupName }}
+  vnetName: ado-vnet
+  vnetAddress: 10.0.0.0/16
+  subnetName: ado-subnet
+  subnetAddress: 10.0.1.0/24
+  nsgName: ado-nsg
+  nicName: ado-nic
+  pipName: ado-pip
+  vmSize: Standard_D2s_v5
+  adminUser: azureuser
+pool:
+  name: Default   # self-hosted agent pool
+steps:
+- task: AzureCLI@2
+  displayName: Deploy VNet, NSG, NIC & Linux VM
+  timeoutInMinutes: 30
+  inputs:
+    azureSubscription: gautam1
+    scriptType: ps
+    scriptLocation: inlineScript
+    inlineScript: |
+      Write-Host "1️⃣ Creating Resource Group in $(location)"
+      az group create `
+        --name $(resourceGroup) `
+        --location $(location)
+      Write-Host "2️⃣ Creating VNet & Subnet"
+      az network vnet create `
+        --resource-group $(resourceGroup) `
+        --name $(vnetName) `
+        --address-prefix $(vnetAddress) `
+        --subnet-name $(subnetName) `
+        --subnet-prefix $(subnetAddress)
+      Write-Host "3️⃣ Creating NSG"
+      az network nsg create `
+        --resource-group $(resourceGroup) `
+        --name $(nsgName)
+      Write-Host "4️⃣ Allow SSH (22)"
+      az network nsg rule create `
+        --resource-group $(resourceGroup) `
+        --nsg-name $(nsgName) `
+        --name Allow-SSH `
+        --priority 1000 `
+        --direction Inbound `
+        --access Allow `
+        --protocol Tcp `
+        --destination-port-ranges 22
+      Write-Host "5️⃣ Creating Public IP"
+      az network public-ip create `
+        --resource-group $(resourceGroup) `
+        --name $(pipName) `
+        --sku Standard `
+        --allocation-method Static
+      Write-Host "6️⃣ Creating NIC"
+      az network nic create `
+        --resource-group $(resourceGroup) `
+        --name $(nicName) `
+        --vnet-name $(vnetName) `
+        --subnet $(subnetName) `
+        --network-security-group $(nsgName) `
+        --public-ip-address $(pipName)
+      Write-Host "7️⃣ Creating Linux VM: ${{ parameters.vmName }}"
+      az vm create `
+        --resource-group $(resourceGroup) `
+        --name ${{ parameters.vmName }} `
+        --nics $(nicName) `
+        --image Ubuntu2204 `
+        --size $(vmSize) `
+        --admin-username $(adminUser) `
+        --authentication-type ssh `
+        --generate-ssh-keys
+      if ($LASTEXITCODE -ne 0) {
+        Write-Error "❌ VM creation failed"
+        exit 1
+      }
+      Write-Host "✅ Linux VM Deployment Completed Successfully"
